@@ -91,7 +91,7 @@ let D, groups = [], cats = [], marks = [];
 let T = {res0: 32, zMax: 6, origin: 16384, extW: -12032, extE: 5120, extS: -10112, extN: 12032, url: ''};
 const st = {
   sel: -1, onlyFav: false, hideFound: false, chapter: 0, radius: 1, tab: 0, night: false, route: [],
-  query: '', resCats: [], resMarks: [], resTotal: 0, soloPrev: null,
+  query: '', resCats: [], resMarks: [], resTotal: 0, soloPrev: null, spoil: 0, missDone: new Set(),
 };
 const RADIUS = [200, 500, 1000, 2000];
 let view = {cx: -3000, cy: 1500, res: 16};
@@ -104,10 +104,11 @@ function loadState() {
   for (const m of marks) { m.fav = fav.has(m.id); m.found = found.has(m.id); if (m.found) cats[m.cat].found++; }
   st.onlyFav = ld('soFavoritos', false); st.hideFound = ld('esconderAchados', false);
   st.chapter = clamp(ld('capitulo', 0) | 0, 0, 5); st.radius = clamp(ld('raio', 1) | 0, 0, 3);
-  st.tab = clamp(ld('aba', 0) | 0, 0, 3); st.night = ld('noite', false);
+  st.tab = clamp(ld('aba', 0) | 0, 0, 6); st.night = ld('noite', false);
   const idx = new Map(marks.map((m, i) => [m.id, i]));
   st.route = ld('rota', []).map(id => idx.get(id)).filter(i => i !== undefined);
   st.soloPrev = ld('soloAntes', null);
+  st.missDone = new Set(ld('perdiveis', []));
   const v = ld('vista', null);
   if (v && isFinite(v.cx) && isFinite(v.res)) view = {cx: v.cx, cy: v.cy, res: v.res}; else homeView();
   const s = ld('local', '');
@@ -138,6 +139,7 @@ function loadData(d) {
     const k = {id: c.id, name: c.nome, icon: c.icone || '', fold: fold(c.nome), kw: (c.a || []).map(v => ' | ' + v).join(''),
       hiddenDefault: !!c.oculta, group: gIdx.has(c.grupo) ? gIdx.get(c.grupo) : 0, count: 0, found: 0, visible: true, img: null};
     k.hasIcon = !!k.icon;
+    k.secret = (d.segredos || []).includes(c.id);  // abre em 3 niveis: destino, pista, resposta
     return k;
   });
   marks = [];
@@ -145,7 +147,7 @@ function loadData(d) {
     const ci = cIdx.get(m.c);
     if (ci === undefined) continue;
     const kw = (m.a || []).map(v => ' | ' + v).join('');
-    const k = {id: m.id, name: m.n, en: m.en || '', desc: m.d || '', cat: ci, x: m.x, y: m.y, cap: m.cap || 0, fav: false, found: false};
+    const k = {id: m.id, name: m.n, en: m.en || '', desc: m.d || '', region: m.r || '', cat: ci, x: m.x, y: m.y, cap: m.cap || 0, fav: false, found: false};
     k.foldName = fold(k.name);
     k.fold = k.foldName + ' | ' + fold(k.en) + kw;
     k.foldDesc = fold(k.desc);
@@ -667,11 +669,60 @@ const locRow = (mi, extra, cls = '') => {
     `${m.fav ? '<span class="st">★</span>' : ''}${m.found ? '<span class="ok">✓</span>' : ''}</button>`;
 };
 
+// frases de uma descricao (passo a passo numerado e pista); nao corta em abreviacoes curtas (Sta., Dr., St.)
+function sentences(d) {
+  const out = []; let cur = '';
+  for (let i = 0; i < d.length; i++) {
+    cur += d[i];
+    if ('.!?'.includes(d[i]) && i + 2 < d.length && d[i + 1] === ' ' && /[\p{Lu}\p{N}]/u.test(d[i + 2])) {
+      const sp = cur.lastIndexOf(' ', cur.length - 2), last = cur.slice(sp + 1);
+      if (last.length <= 4 && /\p{Lu}/u.test(last[0])) continue;
+      out.push(cur.trim()); cur = '';
+    }
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+function secretText(m, level) {  // 0 destino, 1 pista, 2 resposta
+  const s = sentences(m.desc);
+  if (level === 0) {
+    let t = `Destino: ${m.region || 'o ponto marcado no mapa'}.\nO lugar exato está marcado no mapa.`;
+    if (m.cap === 9) t += '\nVale depois da história principal.';
+    else if (m.cap > 0) t += `\nA partir do capítulo ${m.cap}.`;
+    return t + '\n\nToque em “Pista” para uma dica ou em “Resposta” para o passo a passo.';
+  }
+  if (!s.length) return 'Sem descrição para este local.';
+  if (level === 1) return 'Pista: ' + s[0] + (s.length > 1 ? '\n\nToque em “Resposta” para o passo a passo completo.' : '');
+  return s.length === 1 ? s[0] : s.map((x, k) => `${k + 1}. ${x}`).join('\n');
+}
+function timedRoute(minutes) {  // rota do tamanho do seu tempo: o que falta pegar perto do centro do mapa
+  const [px, py] = nearCenter(), speed = 18, perStop = 75, budget = minutes * 60;  // ~65 km/h e pouco mais de 1 min por parada
+  const taken = new Uint8Array(marks.length), out = [];
+  let used = 0, cx = px, cy = py;
+  for (const i of st.route) taken[i] = 1;
+  while (out.length < 30) {
+    let best = -1, bd = 1e18;
+    for (let i = 0; i < marks.length; i++) {
+      const m = marks[i], c = cats[m.cat];
+      if (taken[i] || m.found || !markerShown(i) || !(tracked(c) || c.secret || m.fav)) continue;
+      const d = Math.hypot(m.x - cx, m.y - cy);
+      if (d < bd) { bd = d; best = i; }
+    }
+    if (best < 0 || used + bd / speed + perStop > budget) break;
+    used += bd / speed + perStop; taken[best] = 1; out.push(best); cx = marks[best].x; cy = marks[best].y;
+  }
+  st.route = out;
+  optimizeRoute();
+}
+const para = (t, cls = '') => `<p class="${cls}">${esc(t)}</p>`;
 let panelT = 0;
 const renderPanelSoon = () => { clearTimeout(panelT); panelT = setTimeout(renderPanel, 150); };
 function renderPanel() {
   const tabNames = ['Mapa', 'Perto', st.route.length ? 'Rota ' + st.route.length : 'Rota', 'Troféus'];
-  $('#abas').innerHTML = tabNames.map((t, k) => `<button class="chip ${st.tab === k && !st.query ? 'on' : ''}" data-act="tab" data-i="${k}">${t}</button>`).join('');
+  tabNames.push('Segredos', 'Perdíveis', 'Cheats');
+  $('#abas').innerHTML = tabNames.map((t, k) => `<button class="chip ${k >= 4 ? 'l2' : ''} ${st.tab === k && !st.query ? 'on' : ''}" data-act="tab" data-i="${k}">${t}</button>`).join('');
+  const capsRow = `<div class="lbl">SEM SPOILER: MOSTRAR ATÉ O CAPÍTULO</div>
+      <div class="caps">${['Tudo', 1, 2, 3, 4, 5].map((t, k) => `<button class="chip ${st.chapter === k ? 'on' : ''}" data-act="cap" data-i="${k}">${t}</button>`).join('')}</div>`;
   let ctl = '', h = '';
   if (st.query) {
     ctl = '';
@@ -687,8 +738,7 @@ function renderPanel() {
     const nf = marks.filter(m => m.fav).length, nd = marks.filter(m => m.found).length;
     ctl = `<div class="row2"><button class="chip" data-act="all">Mostrar tudo</button><button class="chip" data-act="none">Ocultar tudo</button></div>
       <div class="row2"><button class="chip ${st.onlyFav ? 'on' : ''}" data-act="fav">★ Só favoritos (${nf})</button><button class="chip ${st.hideFound ? 'on' : ''}" data-act="achados">✓ Ocultar achados (${nd})</button></div>
-      <div class="lbl">SEM SPOILER: MOSTRAR ATÉ O CAPÍTULO</div>
-      <div class="caps">${['Tudo', 1, 2, 3, 4, 5].map((t, k) => `<button class="chip ${st.chapter === k ? 'on' : ''}" data-act="cap" data-i="${k}">${t}</button>`).join('')}</div>`;
+      ${capsRow}`;
     const allClosed = groups.every(g => g.collapsed);
     h += `<div class="hdr">CATEGORIAS<button data-act="recolher">${allClosed ? 'Abrir tudo' : 'Recolher tudo'}</button></div>`;
     groups.forEach((gr, gi) => {
@@ -725,7 +775,8 @@ function renderPanel() {
       if (v.length > 4) h += `<div class="mais">+${v.length - 4} mais: toque na categoria para ver só ela</div>`;
     }
   } else if (st.tab === 2) {
-    ctl = `<div class="row2"><button class="chip" data-act="organizar">Organizar</button><button class="chip" data-act="limparrota">Limpar a rota</button></div>`;
+    ctl = `<div class="tempo"><span class="lbl">MONTAR ROTA PARA:</span>${[20, 40, 90].map(n => `<button class="chip" data-act="rotatempo" data-i="${n}">${n} min</button>`).join('')}</div>
+      <div class="row2"><button class="chip" data-act="organizar">Organizar</button><button class="chip" data-act="limparrota">Limpar a rota</button></div>`;
     if (!st.route.length) h += '<div class="msg">Monte aqui a lista do que vai pegar hoje.<br><br>Abra um local no mapa e toque em “Rota”. Depois toque em “Organizar”: o app põe as paradas na ordem do caminho mais curto, saindo do centro do mapa, e desenha a linha no mapa.</div>';
     else {
       let [lx, ly] = nearCenter(), tot = 0, done = 0;
@@ -739,6 +790,45 @@ function renderPanel() {
           `<button class="del" data-act="tirarota" data-i="${k}" aria-label="Tirar da rota">✕</button></div>`;
       });
     }
+  } else if (st.tab === 4) {  // segredos: so o lugar; pista e resposta no cartao
+    ctl = capsRow;
+    const list = []; let found = 0;
+    marks.forEach((m, i) => {
+      if (!cats[m.cat].secret || (st.chapter > 0 && m.cap > st.chapter)) return;
+      if (m.found) found++;
+      if (st.hideFound && m.found) return;
+      list.push(i);
+    });
+    list.sort((a, b) => marks[a].found !== marks[b].found ? (marks[a].found ? 1 : -1) : marks[a].name.localeCompare(marks[b].name, 'pt-BR'));
+    h += `<div class="msg">${list.length + (st.hideFound ? found : 0)} segredos • ${found} achados</div>` +
+      para('Toque num segredo: o cartão abre em “Destino” (só o lugar). Você escolhe se quer a pista ou a resposta.', 'nota');
+    h += list.map(mi => locRow(mi, `<b>${esc(marks[mi].name)}</b><small>${esc(marks[mi].region || cats[marks[mi].cat].name)}</small>`)).join('');
+  } else if (st.tab === 5) {  // perdiveis: o que some quando o capitulo acaba
+    ctl = capsRow;
+    const P = D.perdiveis || {capitulos: []};
+    h += para('O que some para sempre quando o capítulo acaba, o momento em que fecha e como pegar antes. Marque o que já fez.', 'nota');
+    for (const ch of P.capitulos) {
+      if (st.chapter > 0 && ch.cap !== 0 && ch.cap !== st.chapter) continue;
+      const done = ch.itens.filter((_, k) => st.missDone.has(ch.cap * 100 + k)).length;
+      h += `<div class="hdr">${esc(ch.titulo.toLocaleUpperCase('pt-BR'))}<span>${done}/${ch.itens.length}</span></div>`;
+      if (ch.sem_volta) h += `<div class="semvolta">${para('⚠ Ponto sem volta: ' + ch.sem_volta, 'lj')}${para('Antes dele: ' + ch.antes)}</div>`;
+      else if (ch.antes) h += para(ch.antes, 'nota');
+      ch.itens.forEach((it, k) => {
+        const key = ch.cap * 100 + k, ok = st.missDone.has(key);
+        h += `<button class="miss ${ok ? 'ok' : ''}" data-act="perdivel" data-i="${key}"><span class="cx">${ok ? '✓' : ''}</span><span class="t">` +
+          `<b>${esc(it[0])}</b>${para('Fecha: ' + it[1], 'lj')}` +
+          (ok ? '' : para(it[2]) + (it[3] ? para('Onde: ' + it[3], 'dim') : '') + (it[4] ? para('A confirmar: ' + it[4], 'lil') : '')) + '</span></button>';
+      });
+    }
+    h += para(P.fonte || '', 'nota');
+  } else if (st.tab === 6) {  // cheats
+    const C = D.cheats || {grupos: []};
+    h += para(C.como || '', 'nota');
+    for (const gr of C.grupos) {
+      h += `<div class="hdr">${esc(gr.nome.toLocaleUpperCase('pt-BR'))}</div>`;
+      h += gr.cheats.map(c => `<div class="cheat"><b>${esc(c[0])}</b><div class="cod">${esc(c[1])}</div>${para(c[3])}${para('Libera: ' + c[2], 'dim')}${c[4] ? para('A confirmar: ' + c[4], 'lil') : ''}</div>`).join('');
+    }
+    h += para(C.fonte || '', 'nota');
   } else {
     let tf = 0, tt = 0; const n = {g: 0, s: 0, b: 0};
     for (const c of cats) if (tracked(c)) { tf += c.found; tt += c.count; const t = trophy(c.found, c.count); if (t) n[t]++; }
@@ -781,16 +871,19 @@ function renderCard() {
     `<button data-act="centro" aria-label="Centralizar"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>` +
     `<button data-act="fechar" aria-label="Fechar">✕</button></div>` +
     `<div class="meta"><b>${esc(c.name)}</b>${esc(groups[c.group].name)}${m.cap ? ' • capítulo ' + m.cap : ''}</div>` +
+    (m.region ? `<div class="en">${esc(m.region)}</div>` : '') +
     (m.en ? `<div class="en">No jogo (inglês): ${esc(m.en)}</div>` : '') +
     `<div class="acoes"><button class="chip ${m.fav ? 'on' : ''}" data-act="cfav">${m.fav ? '★ Favorito' : '☆ Favoritar'}</button>` +
     `<button class="chip ${m.found ? 'on' : ''}" data-act="cachei">✓ ${m.found ? 'Achado' : 'Encontrei'}</button>` +
     `<button class="chip ${inRoute ? 'on' : ''}" data-act="crota">${inRoute ? 'Na rota' : '+ Rota'}</button></div>` +
-    `<div class="desc">${esc(m.desc || 'Sem descrição para este local.')}</div>`;
+    (c.secret ? `<div class="niveis">${['Destino', 'Pista', 'Resposta'].map((t, k) => `<button class="chip ${st.spoil === k ? 'on' : ''}" data-act="spoil" data-i="${k}">${t}</button>`).join('')}</div>` : '') +
+    `<div class="desc">${esc(c.secret ? secretText(m, st.spoil) : (m.desc || 'Sem descrição para este local.'))}</div>`;
   card.hidden = false;
   if (!isWide()) sheet.hidden = true;
 }
 
 function select(i, center = true) {
+  if (i !== st.sel) st.spoil = 0;  // cada segredo abre sem spoiler
   st.sel = i;
   sv('local', i >= 0 ? marks[i].id : '');
   if (i >= 0 && center) {
@@ -892,6 +985,9 @@ function act(el, e) {
     case 'loc': select(i, true); if (!isWide()) setSheet('peek'); return;
     case 'organizar': optimizeRoute(); saveRoute(); break;
     case 'limparrota': st.route = []; saveRoute(); break;
+    case 'rotatempo': timedRoute(i); saveRoute(); $('#lista').scrollTop = 0; break;
+    case 'spoil': st.spoil = i; renderCard(); $('#card .desc').scrollTop = 0; return;
+    case 'perdivel': if (!st.missDone.delete(i)) st.missDone.add(i); sv('perdiveis', [...st.missDone]); break;
     case 'tirarota': e.stopPropagation(); st.route.splice(i, 1); saveRoute(); break;
     case 'progcat': solo(i); st.hideFound = true; saveCats(); setSheet('peek'); break;
     case 'offline': saveOffline(el); return;
