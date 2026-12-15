@@ -328,20 +328,17 @@ function halo(txt, font, x, y, col, center) {
   g.strokeText(txt, x, y); g.fillStyle = col; g.fillText(txt, x, y);
 }
 let clusterN = new Int32Array(0);  // por local: quantos ele representa (0 = esta dentro de outro grupo)
-let groupsOnMap = new Map();         // local "semente" -> grupo {n, mixed, x0, y0, x1, y1} (para tocar e aproximar)
+let groupsOnMap = new Map();         // local "semente" -> grupo {n, cats, x0, y0, x1, y1} (para tocar e aproximar)
 function sunset(x0, x1) { const gr = g.createLinearGradient(x0, 0, x1, 0); gr.addColorStop(0, '#ff2e88'); gr.addColorStop(1, '#ff9a3c'); return gr; }
 function rrect(x, y, w, h, r) { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h); }
-let groupR = 0;  // distancia minima entre grupos (px); o circulo nunca passa da metade dela, entao nao encosta no vizinho
-const groupRadius = n => Math.min(clamp(10 + 2.5 * Math.log2(n), 12, 21), groupR / 2 - 1.5);
 function drawMarkers() {
   const isz = iconSize(), names = view.res <= 1.1;
   const used = [];
   const overlaps = r => { for (const u of used) if (r[0] < u[2] && r[2] > u[0] && r[1] < u[3] && r[3] > u[1]) return true; return false; };
   const onScreen = (x, y, m) => x >= -m && y >= -m && x <= W + m && y <= H + m;
-  // 1) agrupar por distancia: um local que cai perto (R pixels) de um grupo ja existente entra nele.
-  //    Assim dois grupos nunca ficam encostados (o jeito antigo, por quadradinhos, deixava icones colados na divisa).
-  const R = view.res > 12 ? 46 : view.res > 6 ? 38 : view.res > 2.5 ? 30 : 0;
-  groupR = R;
+  // 1) sempre icones normais, sem numero. So quando dois ficariam um em cima do outro (mais perto que o tamanho do
+  //    icone), aparece um so (o da categoria que mais tem ali); tocar nele aproxima ate os de baixo aparecerem.
+  const R = view.res > 2.5 ? isz + 3 : 0;
   const grid = new Map(), vis = [];
   if (clusterN.length !== marks.length) clusterN = new Int32Array(marks.length);
   clusterN.fill(0);
@@ -362,11 +359,11 @@ function drawMarkers() {
           }
         if (hit) {
           hit.n++; clusterN[hit.i]++;
-          if (m.cat !== marks[hit.i].cat) hit.mixed = true;
+          hit.cats.set(m.cat, (hit.cats.get(m.cat) || 0) + 1);
           hit.x0 = Math.min(hit.x0, m.x); hit.x1 = Math.max(hit.x1, m.x); hit.y0 = Math.min(hit.y0, m.y); hit.y1 = Math.max(hit.y1, m.y);
           continue;
         }
-        const c = {i, x, y, n: 1, mixed: false, x0: m.x, x1: m.x, y0: m.y, y1: m.y}, k = gx * 100003 + gy;
+        const c = {i, x, y, n: 1, cats: new Map([[m.cat, 1]]), x0: m.x, x1: m.x, y0: m.y, y1: m.y}, k = gx * 100003 + gy;
         if (!grid.has(k)) grid.set(k, []);
         grid.get(k).push(c);
         groupsOnMap.set(i, c);
@@ -396,27 +393,16 @@ function drawMarkers() {
       g.strokeStyle = sunset(x - s, x + s); g.lineWidth = 3; g.beginPath(); g.arc(x, y, s * 0.66, 0, 7); g.stroke();
     }
     const grp = emph ? null : groupsOnMap.get(i);
-    if (grp && grp.n > 1 && grp.mixed) {  // grupo com categorias diferentes: circulo escuro com o numero
-      const r = groupRadius(grp.n), n = grp.n > 999 ? '999+' : String(grp.n);
-      g.fillStyle = 'rgba(0,0,0,.3)'; g.beginPath(); g.arc(x, y + 1.5, r + 1, 0, 7); g.fill();
-      g.fillStyle = 'rgba(21,16,31,.94)'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
-      g.strokeStyle = sunset(x - r, x + r); g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, r - 1.25, 0, 7); g.stroke();
-      g.font = (r > 18 ? '800 13px ' : '800 12px ') + F_BADGE.split('px ')[1]; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillStyle = '#fff'; g.fillText(n, x, y + 0.5);
-      return;
+    let img = c.img;
+    if (grp && grp.n > 1) {  // o icone do grupo e o da categoria que mais aparece nele
+      let best = m.cat, bn = 0;
+      for (const [ci, n] of grp.cats) if (n > bn) { bn = n; best = ci; }
+      if (cats[best].ready) img = cats[best].img;
     }
     if (m.fav) { g.strokeStyle = 'rgba(255,200,58,.95)'; g.lineWidth = 2.5; g.beginPath(); g.arc(x, y, s * 0.56, 0, 7); g.stroke(); }
     g.globalAlpha = m.found && !emph ? 0.4 : 1;
-    g.drawImage(c.img, x - s / 2, y - s / 2, s, s);
+    g.drawImage(img, x - s / 2, y - s / 2, s, s);
     g.globalAlpha = 1;
-    if (grp && grp.n > 1) {  // grupo de uma categoria so: o icone dela com o numero pequeno no canto, sem sair muito do icone
-      const n = grp.n > 99 ? '99+' : String(grp.n);
-      const bh = 14, bw = Math.max(bh, measure(n, F_BADGE) + 7), bx = x + s * 0.5 - bw + 3, by = y + s * 0.5 - bh + 3;
-      g.fillStyle = 'rgba(21,16,31,.95)'; rrect(bx, by, bw, bh, bh / 2); g.fill();
-      g.strokeStyle = '#ff5a6e'; g.lineWidth = 1.2; g.stroke();
-      g.font = F_BADGE; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText(n, bx + bw / 2, by + bh / 2 + 0.5);
-      return;
-    }
     if (m.found) {
       const px = x + s * 0.4, py = y - s * 0.4, r = s * 0.18;
       g.fillStyle = '#3bd16f'; g.beginPath(); g.arc(px, py, r, 0, 7); g.fill();
@@ -447,7 +433,7 @@ function hitMarker(x, y) {  // devolve o local (ou a "semente" do grupo) sob o d
     const m = marks[i];
     if (!cats[m.cat].hasIcon || !markerShown(i)) continue;
     if (i !== st.sel && clusterN[i] === 0 && view.res > 2.5) continue;  // escondido dentro de um grupo
-    const grp = groupsOnMap.get(i), r = Math.max(grp && grp.n > 1 && grp.mixed ? groupRadius(grp.n) : isz * 0.75, 22);
+    const r = Math.max(isz * 0.75, 22);
     const dx = sx(m.x) - x, dy = sy(m.y) - y, d = dx * dx + dy * dy;
     if (d <= r * r && d < bd) { bd = d; best = i; }
   }
