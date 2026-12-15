@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Mapa GTA VI</title>
+<meta name="description" content="Mapa de Leonida (GTA VI) com busca, locais por perto, rota do dia e troféus. Funciona sem internet.">
+<meta name="theme-color" content="#15111f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Mapa GTA VI">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tile.gta6map.io; connect-src 'self' https://tile.gta6map.io; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; worker-src 'self'; manifest-src 'self'">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icone-180.png">
+<link rel="icon" href="icone-192.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="map" aria-label="Mapa"></canvas>
+
+  <div id="top">
+    <div id="busca">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg>
+      <input id="q" type="search" placeholder="Buscar: carro do bryan, loja de armas…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <button id="limpar" class="ico" aria-label="Limpar busca" hidden>✕</button>
+    </div>
+    <div id="solo" hidden></div>
+  </div>
+
+  <div id="btns">
+    <button data-act="zin" aria-label="Aproximar">+</button>
+    <button data-act="zout" aria-label="Afastar">−</button>
+    <button data-act="home" aria-label="Mapa inteiro"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+    <button data-act="noite" id="bnoite" aria-label="Modo noite"><svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg></button>
+  </div>
+
+  <section id="sheet" class="peek">
+    <div id="grab"><i></i></div>
+    <header id="marca"><b>GTA VI</b><span>Mapa de Leonida</span></header>
+    <nav id="abas"></nav>
+    <div id="ctl"></div>
+    <div id="lista"></div>
+  </section>
+
+  <section id="card" hidden></section>
+  <div id="aviso" hidden></div>
+  <div id="fps" hidden></div>
+  <div id="carregando">Carregando o mapa…</div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>
