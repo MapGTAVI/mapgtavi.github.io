@@ -1,7 +1,7 @@
 // Service worker: deixa o app abrir sem internet.
 // App (html, js, dados, icones): cache com versao, trocado quando o app muda.
 // Imagens do mapa (tile.gta6map.io): guardadas conforme voce abre as areas, como o app de PC.
-const VERSAO = 'app-d93fd74ac6';
+const VERSAO = 'app-a9f242ec8e';
 const ARQUIVOS = [
   "./app.css",
   "./app.js",
