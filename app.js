@@ -92,7 +92,12 @@ let T = {res0: 32, zMax: 6, origin: 16384, extW: -12032, extE: 5120, extS: -1011
 const st = {
   sel: -1, onlyFav: false, hideFound: false, chapter: 0, radius: 1, tab: 0, night: false, route: [],
   query: '', resCats: [], resMarks: [], resTotal: 0, soloPrev: null, spoil: 0, missDone: new Set(),
+  // lojas e itens
+  who: 'J', iq: '', ig: -1, it: -1, toTop: false, ic: -1, onlyLock: false, onlyWish: false, wish: new Set(), openItem: -1, openType: -1, storesAll: -1,
+  pg: {itens: 0, busca: 0, segredos: 0, lojas: 0, gal: 0}, gal: '', big: '',
 };
+const ROWS = 50, GAL = 48;
+let LJ = null, items = [], markIdx = new Map();
 const RADIUS = [200, 500, 1000, 2000];
 let view = {cx: -3000, cy: 1500, res: 16};
 
@@ -104,7 +109,7 @@ function loadState() {
   for (const m of marks) { m.fav = fav.has(m.id); m.found = found.has(m.id); if (m.found) cats[m.cat].found++; }
   st.onlyFav = ld('soFavoritos', false); st.hideFound = ld('esconderAchados', false);
   st.chapter = clamp(ld('capitulo', 0) | 0, 0, 5); st.radius = clamp(ld('raio', 1) | 0, 0, 3);
-  st.tab = clamp(ld('aba', 0) | 0, 0, 6); st.night = ld('noite', false);
+  st.tab = clamp(ld('aba', 0) | 0, 0, 8); st.who = ld('quem', 'J'); st.wish = new Set(ld('quero', [])); st.night = ld('noite', false);
   const idx = new Map(marks.map((m, i) => [m.id, i]));
   st.route = ld('rota', []).map(id => idx.get(id)).filter(i => i !== undefined);
   st.soloPrev = ld('soloAntes', null);
@@ -167,6 +172,12 @@ function loadData(d) {
     c.phon = phonTokens(c.fold + ' ' + c.kw);
     c.kw = c.fold + ' | ' + c.kw;
   });
+  markIdx = new Map(marks.map((m, i) => [m.id, i]));
+  for (let i = 0; i < d.locais.length; i++) if (d.locais[i].f) { const k = markIdx.get(d.locais[i].id); if (k !== undefined) marks[k].foto = d.locais[i].f; }
+  LJ = d.loja || null;
+  items = LJ ? LJ.itens.map(v => ({id: v[0], name: v[1], cat: v[2], price: v[3], who: v[4] || 'A', mask: v[5], lock: v[6] || 0,
+    mag: v[7] && markIdx.has(v[7]) ? markIdx.get(v[7]) : -1, fold: fold(v[1] + ' ' + (LJ.cats[v[2]] ? LJ.cats[v[2]][1] : ''))})) : [];
+  if (LJ) for (const t of LJ.tipos) t.idx = (t.locais || []).map(id => markIdx.get(id)).filter(i => i !== undefined);
   loadState();
 }
 
@@ -206,7 +217,7 @@ function runSearch() {
     });
     hits.sort((a, b) => a[0] - b[0]);  // estavel
     st.resTotal = hits.length;
-    st.resMarks = hits.slice(0, 300).map(h => h[1]);
+    st.resMarks = hits.map(h => h[1]); st.pg.busca = 0;
   }
   $('#limpar').hidden = !st.query;
   if (st.query) setSheet('full', true);
@@ -720,7 +731,8 @@ const renderPanelSoon = () => { clearTimeout(panelT); panelT = setTimeout(render
 function renderPanel() {
   const tabNames = ['Mapa', 'Perto', st.route.length ? 'Rota ' + st.route.length : 'Rota', 'Troféus'];
   tabNames.push('Segredos', 'Perdíveis', 'Cheats');
-  $('#abas').innerHTML = tabNames.map((t, k) => `<button class="chip ${k >= 4 ? 'l2' : ''} ${st.tab === k && !st.query ? 'on' : ''}" data-act="tab" data-i="${k}">${t}</button>`).join('');
+  if (LJ) tabNames.push('Lojas', 'Itens');
+  $('#abas').innerHTML = tabNames.map((t, k) => `<button class="chip ${k >= 7 ? 'l3' : k >= 4 ? 'l2' : ''} ${st.tab === k && !st.query ? 'on' : ''}" data-act="tab" data-i="${k}">${t}</button>`).join('');
   const capsRow = `<div class="lbl">SEM SPOILER: MOSTRAR ATÉ O CAPÍTULO</div>
       <div class="caps">${['Tudo', 1, 2, 3, 4, 5].map((t, k) => `<button class="chip ${st.chapter === k ? 'on' : ''}" data-act="cap" data-i="${k}">${t}</button>`).join('')}</div>`;
   let ctl = '', h = '';
@@ -732,8 +744,7 @@ function renderPanel() {
     }
     h += `<div class="hdr">LOCAIS (${st.resTotal})</div>`;
     if (!st.resMarks.length) h += '<div class="msg">Nada encontrado.</div>';
-    h += st.resMarks.map(mi => locRow(mi, `<b>${hiName(marks[mi].name, marks[mi].foldName)}</b><small>${esc(cats[marks[mi].cat].name)}</small>`)).join('');
-    if (st.resTotal > st.resMarks.length) h += `<div class="msg">Mostrando ${st.resMarks.length} — refine a busca</div>`;
+    h += paged('busca', st.resMarks, mi => locRow(mi, `<b>${hiName(marks[mi].name, marks[mi].foldName)}</b><small>${esc(cats[marks[mi].cat].name)}</small>`));
   } else if (st.tab === 0) {
     const nf = marks.filter(m => m.fav).length, nd = marks.filter(m => m.found).length;
     ctl = `<div class="row2"><button class="chip" data-act="all">Mostrar tudo</button><button class="chip" data-act="none">Ocultar tudo</button></div>
@@ -802,7 +813,7 @@ function renderPanel() {
     list.sort((a, b) => marks[a].found !== marks[b].found ? (marks[a].found ? 1 : -1) : marks[a].name.localeCompare(marks[b].name, 'pt-BR'));
     h += `<div class="msg">${list.length + (st.hideFound ? found : 0)} segredos • ${found} achados</div>` +
       para('Toque num segredo: o cartão abre em “Destino” (só o lugar). Você escolhe se quer a pista ou a resposta.', 'nota');
-    h += list.map(mi => locRow(mi, `<b>${esc(marks[mi].name)}</b><small>${esc(marks[mi].region || cats[marks[mi].cat].name)}</small>`)).join('');
+    h += paged('segredos', list, mi => locRow(mi, `<b>${esc(marks[mi].name)}</b><small>${esc(marks[mi].region || cats[marks[mi].cat].name)}</small>`));
   } else if (st.tab === 5) {  // perdiveis: o que some quando o capitulo acaba
     ctl = capsRow;
     const P = D.perdiveis || {capitulos: []};
@@ -821,6 +832,8 @@ function renderPanel() {
       });
     }
     h += para(P.fonte || '', 'nota');
+  } else if (st.tab === 7) { [ctl, h] = shopsPanel();
+  } else if (st.tab === 8) { [ctl, h] = itemsPanel();
   } else if (st.tab === 6) {  // cheats
     const C = D.cheats || {grupos: []};
     h += para(C.como || '', 'nota');
@@ -843,17 +856,150 @@ function renderPanel() {
         `<div class="bar ${c.found >= c.count ? 'gold' : ''}"><i data-w="${c.count ? c.found / c.count : 0}"></i></div></span><span class="copa ${trophy(c.found, c.count)}">🏆︎</span></button>`).join('');
     });
   }
-  h += `<div class="rodape">Locais: gta6map.io e <a href="https://gtadb.org" target="_blank" rel="noopener noreferrer">gtadb.org</a> (<a href="https://creativecommons.org/licenses/by/4.0/deed.pt-br" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>). Mapa e jogo: Rockstar Games. Projeto de fã, sem ligação com a Rockstar.<br>` +
+  h += `<div class="rodape">Locais: gta6map.io e <a href="https://gtadb.org" target="_blank" rel="noopener noreferrer">gtadb.org</a> (<a href="https://creativecommons.org/licenses/by/4.0/deed.pt-br" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>). Mapa, jogo e fotos de carros, armas e cabelos: Rockstar Games. Projeto de fã, sem ligação com a Rockstar.<br>` +
     `Privacidade: este app não coleta nada. Favoritos, achados e rota ficam só neste aparelho. Dados de ${esc(fmtDate(D.atualizado))}.</div>`;
   const ctlEl = $('#ctl');
   if (ctlEl.innerHTML !== ctl) ctlEl.innerHTML = ctl;
   const lista = $('#lista');
-  const keep = lista.dataset.k === String(st.tab) + '|' + st.query ? lista.scrollTop : 0;
+  const keep = lista.dataset.k === String(st.tab) + '|' + st.query && !st.toTop ? lista.scrollTop : 0;
+  st.toTop = false;
   lista.innerHTML = h;
   lista.dataset.k = String(st.tab) + '|' + st.query;
   lista.scrollTop = keep;
+  const iq = $('#iq');
+  if (iq && document.activeElement !== iq) iq.value = st.iq;
   for (const el of lista.querySelectorAll('[data-w]')) el.style.width = Math.max(0, Math.min(1, +el.dataset.w)) * 100 + '%';
   renderSolo();
+}
+// ---- paginas: nenhuma lista longa sem fim (50 por pagina)
+function pager(id, total, per = ROWS) {
+  const pages = Math.ceil(total / per);
+  if (pages <= 1) return '';
+  const p = st.pg[id];
+  return `<div class="pager"><button class="chip" data-act="pg" data-id="${id}" data-i="${p - 1}" ${p > 0 ? '' : 'disabled'}>‹ Anterior</button>` +
+    `<span>Página ${p + 1} de ${pages}</span><button class="chip" data-act="pg" data-id="${id}" data-i="${p + 1}" ${p + 1 < pages ? '' : 'disabled'}>Próxima ›</button></div>`;
+}
+function paged(id, list, row, per = ROWS) {
+  const pages = Math.max(1, Math.ceil(list.length / per));
+  st.pg[id] = clamp(st.pg[id] || 0, 0, pages - 1);
+  const a = st.pg[id] * per, pg = pager(id, list.length, per);
+  return pg + list.slice(a, a + per).map(row).join('') + pg;
+}
+// ---- lojas e itens (catalogo do proprio jogo, pelo Kerosene)
+const money = n => '$' + n.toLocaleString('pt-BR');
+const itemFor = it => it.who === 'A' || it.who === st.who;
+const LOCK = ['', 'desbloqueia na história', 'desbloqueio especial', 'escaneie uma revista'];
+function nearestStores(t) {
+  const [px, py] = nearCenter();
+  return t.idx.map(i => [Math.hypot(marks[i].x - px, marks[i].y - py), i]).sort((a, b) => a[0] - b[0]);
+}
+const storeRow = ([d, mi]) => locRow(mi, `<b>${esc(marks[mi].name)}</b><small>${esc(marks[mi].region || cats[marks[mi].cat].name)}</small>`).replace('</span><', `</span><span class="d">${dist(d)}</span><`);
+const whoChips = () => `<div class="row2"><button class="chip ${st.who === 'J' ? 'on' : ''}" data-act="quem" data-id="J">Jason</button><button class="chip ${st.who === 'L' ? 'on' : ''}" data-act="quem" data-id="L">Lucia</button></div>`;
+function gallery(kind, title) {  // fotos do jogo; toque numa para ver grande
+  const F = LJ.fotos, keys = F[kind] || [];
+  if (!keys.length) return '';
+  const wide = kind === 'armas', all = st.gal === kind;
+  let h = `<div class="hdr">${esc(title.toLocaleUpperCase('pt-BR'))} <span>${keys.length}</span></div>`;
+  if (st.big && keys.includes(st.big)) h += `<button class="big ${wide ? 'w' : ''}" data-act="big" data-id=""><img src="dados/fotos/${esc(st.big)}.webp" alt="">` +
+    (F.armas_nome[st.big] ? `<b>${esc(F.armas_nome[st.big])}</b>` : '') + '</button>';
+  let shown = keys.slice(0, 16), pg = '';
+  if (all) {
+    const pages = Math.ceil(keys.length / GAL);
+    st.pg.gal = clamp(st.pg.gal, 0, pages - 1);
+    shown = keys.slice(st.pg.gal * GAL, st.pg.gal * GAL + GAL);
+    pg = pager('gal', keys.length, GAL);
+  }
+  h += pg + `<div class="gal ${wide ? 'w' : ''}">` + shown.map(k => `<button data-act="big" data-id="${esc(k)}" class="${k === st.big ? 'on' : ''}"><img src="dados/fotos/${esc(k)}.webp" alt="${esc(F.armas_nome[k] || '')}" loading="lazy"></button>`).join('') + '</div>' + pg;
+  if (all) h += `<button class="chip larga" data-act="galmais" data-id="">Mostrar menos</button>`;
+  else if (keys.length > 16) h += `<button class="chip larga" data-act="galmais" data-id="${kind}">Ver todas (${keys.length})</button>`;
+  return h;
+}
+function shopsPanel() {
+  let h = para(`O que cada tipo de loja vende para ${st.who === 'J' ? 'o Jason' : 'a Lucia'}, com preço, direto do catálogo do jogo. Toque numa loja para ver as categorias e as lojas mais perto.`, 'nota');
+  LJ.tipos.forEach((t, ti) => {
+    let n = 0, lo = 1e12, hi = 0; const per = new Map();
+    for (const it of items) if (itemFor(it) && (it.mask >> ti & 1)) { n++; per.set(it.cat, (per.get(it.cat) || 0) + 1); if (it.price) { lo = Math.min(lo, it.price); hi = Math.max(hi, it.price); } }
+    if (!n) return;
+    const open = st.openType === ti;
+    h += `<button class="tipo ${open ? 'on' : ''}" data-act="tipo" data-i="${ti}"><span class="ic">${esc(t.icone)}</span><span class="t"><b>${esc(t.nome)}</b>` +
+      `<small>${t.idx.length ? t.idx.length + (t.idx.length === 1 ? ' loja' : ' lojas') : 'fora do mapa'} • ${n} itens${hi ? ' • ' + money(lo) + ' a ' + money(hi) : ''}</small></span></button>`;
+    if (!open) return;
+    h += `<button class="chip larga sun2" data-act="veritens" data-i="${ti}" data-id="-1">Ver os ${n} itens</button><div class="chips">` +
+      [...per.keys()].sort((a, b) => a - b).map(c => `<button class="chip" data-act="veritens" data-i="${ti}" data-id="${c}">${esc(LJ.cats[c][1])} (${per.get(c)})</button>`).join('') + '</div>';
+    if (t.id === 'barbearia') h += gallery('cabelo', 'Cortes de cabelo (fotos do jogo)') + gallery('barba', 'Barbas (fotos do jogo)');
+    h += '<div class="hdr">LOJAS MAIS PERTO DO CENTRO DO MAPA</div>';
+    const nst = nearestStores(t);
+    if (!nst.length) h += para('Este tipo de loja ainda não está marcado no mapa.', 'nota');
+    else if (st.storesAll === ti) h += paged('lojas', nst, storeRow) + `<button class="chip larga" data-act="lojastodas" data-i="-1">Mostrar menos</button>`;
+    else { h += nst.slice(0, 6).map(storeRow).join(''); if (nst.length > 6) h += `<button class="chip larga" data-act="lojastodas" data-i="${ti}">Mostrar todas (${nst.length})</button>`; }
+  });
+  return [whoChips(), h + para(LJ.fonte, 'nota')];
+}
+function itemList() {
+  const words = fold(st.iq).split(/\s+/).filter(Boolean), out = [];
+  items.forEach((it, i) => {
+    if (!itemFor(it)) return;
+    if (st.onlyWish && !st.wish.has(it.id)) return;
+    if (st.onlyLock && !it.lock) return;
+    if (!words.length) {
+      if (st.ig >= 0 && LJ.cats[it.cat][2] !== st.ig) return;
+      if (st.ic >= 0 && it.cat !== st.ic) return;
+      if (st.it >= 0 && !(it.mask >> st.it & 1)) return;
+    } else if (!words.every(w => it.fold.includes(w))) return;
+    out.push(i);
+  });
+  return out.sort((a, b) => items[a].name.localeCompare(items[b].name, 'pt-BR'));
+}
+function itemRow(ii) {
+  const it = items[ii], open = st.openItem === ii, wish = st.wish.has(it.id), cat = LJ.cats[it.cat][1];
+  let h = `<div class="item ${open ? 'on' : ''}"><button class="ir" data-act="item" data-i="${ii}"><span class="t"><b>${esc(it.name)}</b>` +
+    `<small>${esc(cat)}${it.lock ? ' • <em>' + LOCK[it.lock] + '</em>' : ''}</small></span><span class="pr">${it.price ? money(it.price) : 'grátis'}</span></button>` +
+    `<button class="wish ${wish ? 'on' : ''}" data-act="quero" data-i="${ii}" aria-label="Quero">${wish ? '★' : '☆'}</button></div>`;
+  if (!open) return h;
+  h += '<div class="det">' + para(`${cat} • ${it.who === 'A' ? 'Jason e Lucia' : it.who === 'J' ? 'Jason' : 'Lucia'} • ${it.price ? money(it.price) : 'grátis'}`);
+  if (it.lock === 1) h += para('Bloqueado no começo: o jogo libera esta peça na loja quando você avança na história. Depois disso fica à venda normalmente.', 'lj');
+  else if (it.lock === 2) h += para('Bloqueado: só aparece na loja depois de um desbloqueio especial (um prêmio do jogo, como desafio, coleção ou missão paralela). O jogo não diz qual em texto.', 'lj');
+  else if (it.lock === 3) {
+    h += para('COMO PEGAR: escaneie a revista de estilo com o WAiNK. Depois disso fica à venda ' + (LJ.cats[it.cat][2] === 4 ? 'no estúdio de tatuagem.' : 'na barbearia/salão.'), 'lj');
+    if (it.mag >= 0) {
+      const mm = marks[it.mag]; let d = mm.desc; const cut = d.indexOf('Escaneie a revista');
+      if (cut >= 0) d = d.slice(0, cut).trim();
+      if (/^(Estilos|Tatuagens) de revista/.test(d)) { const nl = d.indexOf('\n'); d = nl < 0 ? '' : d.slice(nl + 1).trim(); }
+      if (d) h += para('Onde: ' + d, 'dim');
+      const [px, py] = nearCenter();
+      h += storeRow([Math.hypot(mm.x - px, mm.y - py), it.mag]);
+    }
+  }
+  h += '<div class="hdr">ONDE COMPRAR</div><div class="chips">';
+  let first = -1;
+  LJ.tipos.forEach((t, ti) => { if (it.mask >> ti & 1) { h += `<button class="chip" data-act="ondecompra" data-i="${ti}">${esc(t.icone + ' ' + t.nome)}</button>`; if (first < 0 && t.idx.length) first = ti; } });
+  h += '</div>';
+  if (first >= 0) { const n = nearestStores(LJ.tipos[first]); if (n.length) h += para('Mais perto:', 'dim') + storeRow(n[0]); }
+  return h + '</div>';
+}
+function itemsPanel() {
+  let ctl = whoChips() + `<div class="ibusca"><input id="iq" type="search" placeholder="Buscar itens: boné, tatuagem, corte…" autocomplete="off" enterkeyhint="search"></div>`;
+  let h = '';
+  const nw = items.filter(it => itemFor(it) && st.wish.has(it.id)).length;
+  const groupChips = ['Tudo', ...LJ.grupos.map(g => g[1])].map((t, k) => `<button class="chip ${st.ig === k - 1 && !st.onlyWish ? 'on' : ''}" data-act="igrupo" data-i="${k - 1}">${esc(t)}</button>`).join('') +
+    (LJ.fotos.armas.length ? `<button class="chip ${st.ig === 99 ? 'on' : ''}" data-act="igrupo" data-i="99">Armas</button>` : '') +
+    `<button class="chip ${st.onlyWish ? 'on' : ''}" data-act="sowish">★ Quero (${nw})</button>`;
+  h += `<div class="chips">${groupChips}</div>`;
+  if (st.ig === 99) {
+    h += para('Fotos tiradas do próprio jogo: as 130 armas únicas e algumas comuns. Toque numa para ver grande com o nome. Cada arma única também mostra a foto no cartão do mapa (categoria Armas únicas).', 'nota');
+    return [ctl, h + gallery('armas', 'Armas (fotos do jogo)')];
+  }
+  if (st.ig >= 0 && !st.iq) h += '<div class="chips">' + LJ.cats.map((c, ci) => [c, ci]).filter(([c]) => c[2] === st.ig).map(([c, ci]) =>
+    `<button class="chip ${st.ic === ci ? 'on' : ''}" data-act="icat" data-i="${ci}">${esc(c[1])}</button>`).join('') + '</div>';
+  const nLock = items.filter(it => itemFor(it) && it.lock).length;
+  h += `<button class="chip larga ${st.onlyLock ? 'on' : ''}" data-act="solock">Só os que precisam desbloquear (${nLock})</button>`;
+  if (st.ig === 3 && !st.iq && !st.onlyLock) h += para('Fotos tiradas do próprio jogo (as miniaturas do barbeiro e do salão), do Jason e da Lucia. A lista com nome e preço vem logo abaixo.', 'nota') +
+    gallery('cabelo', 'Cortes de cabelo') + gallery('barba', 'Barbas');
+  const list = itemList();
+  h += `<div class="msg">${list.length} ${list.length === 1 ? 'item' : 'itens'}${st.iq ? ' com “' + esc(st.iq) + '”' : ''}${st.it >= 0 ? ' em ' + esc(LJ.tipos[st.it].nome) + ' <button class="lnk" data-act="semtipo">(tirar)</button>' : ''}</div>`;
+  if (!list.length) h += para(st.onlyWish && !nw ? 'Sua lista “Quero” está vazia: toque na estrela de um item para guardar.' : 'Nada encontrado. Tente outra palavra ou tire um filtro.', 'nota');
+  h += paged('itens', list, itemRow);
+  return [ctl, h + para(LJ.fonte, 'nota')];
 }
 const fmtDate = s => s && s.length >= 10 ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : '';
 function renderSolo() {  // "mostrando so: X" em cima do mapa, com volta ao que estava antes
@@ -871,6 +1017,7 @@ function renderCard() {
     `<button data-act="centro" aria-label="Centralizar"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>` +
     `<button data-act="fechar" aria-label="Fechar">✕</button></div>` +
     `<div class="meta"><b>${esc(c.name)}</b>${esc(groups[c.group].name)}${m.cap ? ' • capítulo ' + m.cap : ''}</div>` +
+    (m.foto ? `<img class="foto" src="dados/fotos/${esc(m.foto)}.webp" alt="">` : '') +
     (m.region ? `<div class="en">${esc(m.region)}</div>` : '') +
     (m.en ? `<div class="en">No jogo (inglês): ${esc(m.en)}</div>` : '') +
     `<div class="acoes"><button class="chip ${m.fav ? 'on' : ''}" data-act="cfav">${m.fav ? '★ Favorito' : '☆ Favoritar'}</button>` +
@@ -961,7 +1108,7 @@ function act(el, e) {
     case 'tab':
       if (st.query) { $('#q').value = ''; runSearch(); }
       st.tab = i; sv('aba', i); $('#lista').scrollTop = 0;
-      if (sheetState === 'peek') setSheet('half');
+      if (i >= 7) setSheet('full', true); else if (sheetState === 'peek') setSheet('half');
       break;
     case 'cat': cats[i].visible = !cats[i].visible; saveCats(); break;
     case 'solo':
@@ -999,6 +1146,21 @@ function act(el, e) {
     case 'zin': zoomAt(0.6, mapLeft() + (W - mapLeft()) / 2, H / 2); return;
     case 'zout': zoomAt(1 / 0.6, mapLeft() + (W - mapLeft()) / 2, H / 2); return;
     case 'home': anim = null; homeView(); saveView(); break;
+    case 'pg': st.pg[el.dataset.id] = i; st.big = ''; st.toTop = true; break;
+    case 'quem': st.who = el.dataset.id; sv('quem', st.who); st.pg.itens = 0; st.openItem = -1; break;
+    case 'tipo': st.openType = st.openType === i ? -1 : i; st.storesAll = -1; st.gal = ''; st.big = ''; break;
+    case 'lojastodas': st.storesAll = i; st.pg.lojas = 0; break;
+    case 'veritens': st.tab = 8; setSheet('full', true); sv('aba', 8); st.it = i; st.ic = +el.dataset.id; st.ig = st.ic >= 0 ? LJ.cats[st.ic][2] : -1; st.iq = ''; st.onlyWish = false; st.pg.itens = 0; st.openItem = -1; st.toTop = true; break;
+    case 'ondecompra': st.tab = 7; setSheet('full', true); sv('aba', 7); st.openType = i; st.storesAll = -1; st.toTop = true; break;
+    case 'igrupo': st.ig = i; st.ic = -1; st.it = -1; st.onlyWish = false; st.iq = ''; st.pg.itens = 0; st.openItem = -1; st.gal = ''; st.big = ''; break;
+    case 'icat': st.ic = st.ic === i ? -1 : i; st.pg.itens = 0; st.openItem = -1; break;
+    case 'semtipo': st.it = -1; st.pg.itens = 0; break;
+    case 'solock': st.onlyLock = !st.onlyLock; st.pg.itens = 0; st.openItem = -1; break;
+    case 'sowish': st.onlyWish = !st.onlyWish; st.pg.itens = 0; st.openItem = -1; break;
+    case 'item': st.openItem = st.openItem === i ? -1 : i; break;
+    case 'quero': { const id = items[i].id; if (!st.wish.delete(id)) st.wish.add(id); sv('quero', [...st.wish]); break; }
+    case 'big': st.big = el.dataset.id === st.big ? '' : el.dataset.id; break;
+    case 'galmais': st.gal = el.dataset.id; st.pg.gal = 0; st.big = ''; break;
     case 'noite': st.night = !st.night; sv('noite', st.night); $('#bnoite').classList.toggle('on', st.night); break;
   }
   renderPanel();
@@ -1010,6 +1172,12 @@ document.addEventListener('click', e => {
 });
 
 $('#q').addEventListener('input', () => runSearch());
+let iqT = 0;
+document.addEventListener('input', e => {  // busca dos itens (aba Itens)
+  if (e.target.id !== 'iq') return;
+  clearTimeout(iqT);
+  iqT = setTimeout(() => { st.iq = e.target.value.trim(); st.pg.itens = 0; st.openItem = -1; if (st.iq) { st.ig = -1; st.ic = -1; st.it = -1; } renderPanel(); }, 200);
+});
 $('#q').addEventListener('focus', () => setSheet('full', true));
 $('#q').addEventListener('keydown', e => { if (e.key === 'Enter') { $('#q').blur(); if (st.resMarks.length === 1) select(st.resMarks[0], true); } });
 $('#limpar').addEventListener('click', () => { $('#q').value = ''; runSearch(); setSheet('half'); });
