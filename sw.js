@@ -1,7 +1,7 @@
 // Deixa o app abrir sem internet.
 // O app (telas, dados, icones, mapa de longe) tem versao e e trocado inteiro quando muda.
 // Mapa de perto e fotos ficam em outro lugar, que sobrevive as atualizacoes.
-const VERSAO = 'app-03efb2951d';
+const VERSAO = 'app-16477d64db';
 const ARQUIVOS = [
 "./app.css",
 "./dados/base.json",

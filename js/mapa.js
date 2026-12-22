@@ -60,7 +60,7 @@ let fila = [], livres = 4;
 const LIM = 26;                                 // 4 MB cada um na memoria
 const chave = (t, z, x, y) => t + '/' + z + '/' + x + '/' + y;
 const pega = k => { const b = mem.get(k); if (b) { mem.delete(k); mem.set(k, b); } return b; };
-const endereco = (t, z, x, y) => z <= Z_AQUI ? `mapa/${TEMA[t]}/${z}/${z},${y},${x}.webp` : d.urlMapa.replace('{t}', TEMA[t]).replace('{z}', z).replace('{y}', y).replace('{x}', x);
+const endereco = (t, z, x, y) => z <= Z_AQUI ? `mapa/${TEMA[t]}/${z}/${z},${y},${x}.webp` : d.urlMapa.replaceAll('{t}', TEMA[t]).replaceAll('{z}', z).replaceAll('{y}', y).replaceAll('{x}', x);
 const existe = (z, x, y) => { const q = 2 ** (4 - z), a = Math.floor(10 / q), f = v => z > 4 ? (v + 1) / q - 1 : Math.floor(v / q); return x >= a && y >= a && x <= f(51) && y <= f(49); };
 export const quadrados = z => { const l = []; for (let y = 0; y < 4 << z; y++) for (let x = 0; x < 4 << z; x++) if (existe(z, x, y)) l.push([x, y]); return l; };
 export { endereco };
@@ -93,12 +93,16 @@ function desenharMapa() {
   const z = Math.max(0, Math.min(Z_MAX, Math.ceil(Math.log2(8 / r) - 0.75))), lado = LADO0 / 2 ** z, max = (4 << z) - 1;
   const lim = (v, a, b) => Math.max(a, Math.min(b, Math.floor(v)));
   const x0 = lim((m.cx - W / 2 * m.res + O) / lado, 0, max), x1 = lim((m.cx + W / 2 * m.res + O) / lado, 0, max), y0 = lim((O - m.cy - H / 2 * m.res) / lado, 0, max), y1 = lim((O - m.cy + H / 2 * m.res) / lado, 0, max);
-  const quer = [], my = meio(), agora = performance.now(), R = v => Math.round(v * D) / D;
+  const quer = [], pedidos = new Set(), my = meio(), agora = performance.now(), R = v => Math.round(v * D) / D;
   for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
     const l = R(sx(tx * lado - O)), c = R(sy(O - ty * lado)), w = R(sx((tx + 1) * lado - O)) - l, h = R(sy(O - (ty + 1) * lado)) - c, k = chave(t, z, tx, ty);
     const bm = pega(k);
     if (bm) { g.drawImage(bm, l, c, w, h); continue; }
     if (existe(z, tx, ty) && !vazio.has(k) && !voando.has(k) && !(agora - (falhou.get(k) ?? -1e9) < 10000)) quer.push([(l + w / 2 - W / 2) ** 2 + (c + h / 2 - my) ** 2, [k, t, z, tx, ty]]);
+    if (z > Z_AQUI) {                            // enquanto o zoom maximo nao vem (ou sem internet), o anterior, que e daqui
+      const px = tx >> 1, py = ty >> 1, pk = chave(t, Z_AQUI, px, py);
+      if (existe(Z_AQUI, px, py) && !mem.has(pk) && !vazio.has(pk) && !voando.has(pk) && !pedidos.has(pk)) { pedidos.add(pk); quer.push([-1, [pk, t, Z_AQUI, px, py]]); }
+    }
     let ok = false;
     for (let dz = 1; dz <= z && !ok; dz++) {
       const pb = pega(chave(t, z - dz, tx >> dz, ty >> dz));
